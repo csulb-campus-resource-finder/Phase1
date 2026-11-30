@@ -42,3 +42,28 @@ export const sendRsvpConfirmation = async (
 
   return await transporter.sendMail(mailOptions);
 };
+export const sendRewardRedemptionEmail = async (
+  userEmail: string,
+  rewardTitle: string,
+  pointsSpent: number,
+  remainingPoints: number
+) => {
+  const mailOptions = {
+    from: process.env.EMAIL_USER,
+    to: userEmail,
+    subject: `Award Redeemed: ${rewardTitle}`,
+    html: `
+      <div style="font-family: Arial, sans-serif; padding: 20px; border: 2px solid #FFC72C; border-radius: 10px;">
+        <h2 style="color: #002B49;">CSULB Campus Resource Finder 🏆</h2>
+        <p>Hi there!</p>
+        <p>You have successfully redeemed the award <strong>${rewardTitle}</strong>.</p>
+        <p>💎 <strong>Points Redeemed:</strong> ${pointsSpent} PTS</p>
+        <p>⭐ <strong>Remaining Balance:</strong> ${remainingPoints} PTS</p>
+        <br />
+        <p style="font-size: 12px; color: #666;">Keep earning points across campus activities!</p>
+      </div>
+    `,
+  };
+
+  return await transporter.sendMail(mailOptions);
+};

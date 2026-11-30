@@ -14,6 +14,37 @@ interface ParsedClass {
   location: string;
 }
 
+const CLASS_COLOR_PALETTE = [
+  { name: 'CSULB Gold', hex: '#FFC72C' },
+  { name: 'Beach Navy', hex: '#002B49' },
+  { name: 'Emerald', hex: '#059669' },
+  { name: 'Purple', hex: '#7C3AED' },
+  { name: 'Coral Red', hex: '#DC2626' },
+  { name: 'Teal', hex: '#0D9488' },
+];
+
+const SCHEDULE_COLORS_KEY = 'csulb_schedule_course_colors';
+
+function setCourseColor(courseCode: string, hexColor: string): Record<string, string> {
+  let current: Record<string, string> = {};
+  try {
+    const raw = localStorage.getItem(SCHEDULE_COLORS_KEY);
+    if (raw) current = JSON.parse(raw);
+  } catch {}
+
+  const updated = {
+    ...current,
+    [courseCode.trim()]: hexColor,
+  };
+
+  try {
+    localStorage.setItem(SCHEDULE_COLORS_KEY, JSON.stringify(updated));
+    window.dispatchEvent(new Event('csulb:schedule-colors-updated'));
+  } catch {}
+
+  return updated;
+}
+
 // Defines a sub-component for automatically uploading schedule images via OCR.
 function ScheduleUploader({ onUploadSuccess }: { onUploadSuccess: () => void }) {
   const [file, setFile] = useState<File | null>(null);
@@ -120,6 +151,7 @@ function ScheduleUploadForm({ onUploadSuccess }: { onUploadSuccess: () => void }
   const [endTime, setEndTime] = useState('11:15');
   const [building, setBuilding] = useState('ECS');
   const [room, setRoom] = useState('100');
+  const [color, setColor] = useState('#002B49');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -150,6 +182,7 @@ function ScheduleUploadForm({ onUploadSuccess }: { onUploadSuccess: () => void }
       });
 
       if (res.ok) {
+        setCourseColor(courseCode, color);
         alert('Class added successfully!');
         setCourseCode('');
         setCourseName('');
@@ -175,6 +208,35 @@ function ScheduleUploadForm({ onUploadSuccess }: { onUploadSuccess: () => void }
         <input placeholder="Building (ECS)" value={building} onChange={e => setBuilding(e.target.value)} required style={{ padding: '8px', borderRadius: '4px', border: '1px solid #ccc' }} />
         <input placeholder="Room (311)" value={room} onChange={e => setRoom(e.target.value)} required style={{ padding: '8px', borderRadius: '4px', border: '1px solid #ccc' }} />
       </div>
+
+      <div style={{ marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+        <span style={{ fontSize: '13px', fontWeight: '800', color: '#374151' }}>🎨 Class Card Color:</span>
+        {CLASS_COLOR_PALETTE.map((swatch) => (
+          <button
+            key={swatch.hex}
+            type="button"
+            onClick={() => setColor(swatch.hex)}
+            title={swatch.name}
+            style={{
+              width: '26px',
+              height: '26px',
+              borderRadius: '50%',
+              background: swatch.hex,
+              border: color === swatch.hex ? '3px solid #111827' : '2px solid #FFFFFF',
+              boxShadow: '0 0 0 1px #D1D5DB',
+              cursor: 'pointer',
+            }}
+          />
+        ))}
+        <input
+          type="color"
+          value={color}
+          onChange={(e) => setColor(e.target.value)}
+          aria-label="Custom class color"
+          style={{ width: '34px', height: '30px', padding: 0, border: 'none', background: 'transparent', cursor: 'pointer' }}
+        />
+      </div>
+
       <button type="submit" style={{ background: '#002b49', color: '#fff', padding: '10px 16px', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold' }}>
         ➕ Save Class to Schedule
       </button>

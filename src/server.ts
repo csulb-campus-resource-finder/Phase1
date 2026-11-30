@@ -15,15 +15,12 @@ import http from 'http';
 import { Server, Socket } from 'socket.io';
 // Imports CORS middleware to handle cross-origin resource sharing.
 import cors from 'cors';
-import fs from 'fs';
 // Imports the Pool class from node-postgres for managing PostgreSQL database connections.
 import { Pool } from 'pg';
 // Imports multer for handling multipart/form-data file uploads (OCR images, .ics files & listing photos).
 import multer from 'multer';
 // Imports tesseract.js for pure JavaScript/WASM OCR image text extraction.
 import { createWorker } from 'tesseract.js';
-// Imports node-ical for parsing iCalendar files.
-import ical from 'node-ical';
 import nodemailer from 'nodemailer';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcrypt';
@@ -41,7 +38,8 @@ import { busTrackerRouter } from './routes/busTrackRouter';
 import { MarketplaceService } from './marketplace/marketplaceService';
 import { RewardsEngine } from './gamification/rewardsEngine';
 import { EventsAndClubsService } from './events/eventsService';
-import { sendRsvpConfirmation } from './utils/emailService';
+import { sendRsvpConfirmation, sendRewardRedemptionEmail } from './utils/emailService';
+import routes from './routes';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -77,6 +75,8 @@ app.use(express.json({ limit: '10mb' }));
 app.use(express.static(path.join(__dirname, '../public')));
 app.use(express.static(path.join(__dirname, '../dist')));
 
+app.use(express.json({ limit: '10mb' }));
+app.use('/api/v1', routes);
 // Configures the PostgreSQL database connection pool for NeonDB (with cloud SSL support).
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
@@ -143,7 +143,7 @@ function isValidCsulbEmail(email: string): boolean {
 }
 
 // Helper to extract user identifier from JWT Authorization header with strict 401 check
-function getRequiredUserEmail(req: any, res: any): string | null {
+function getRequiredUserEmail(req: any): string | null {
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.split(' ')[1];
   if (!token) return null;
@@ -151,7 +151,7 @@ function getRequiredUserEmail(req: any, res: any): string | null {
   try {
     const decoded: any = jwt.verify(token, process.env.JWT_SECRET || 'csulb-dev-secret-key-2026');
     return decoded.email || decoded.id || null;
-  } catch (e) {
+  } catch {
     return null;
   }
 }
@@ -169,9 +169,9 @@ function getUserEmailFromReq(req: any): string {
       const decoded: any = jwt.verify(token, process.env.JWT_SECRET || 'csulb-dev-secret-key-2026');
       if (decoded && decoded.email) userEmail = decoded.email;
       else if (decoded && decoded.id) userEmail = decoded.id;
-    } catch (e) {}
+    } catch {}
   }
-  return userEmail;
+  return String(userEmail).trim().toLowerCase();
 }
 
 // Asynchronous function to auto-initialize all Phase 1 & Phase 2 database tables and seed records
@@ -250,6 +250,7 @@ async function initializeDatabase() {
           end_time VARCHAR(50),
           building VARCHAR(50),
           room VARCHAR(50),
+          color VARCHAR(20) DEFAULT '#002B49',
           time_window VARCHAR(100),
           location VARCHAR(255),
           created_at TIMESTAMPTZ DEFAULT NOW()
@@ -262,6 +263,7 @@ async function initializeDatabase() {
     await pool.query(`ALTER TABLE user_schedules ADD COLUMN IF NOT EXISTS end_time VARCHAR(50);`);
     await pool.query(`ALTER TABLE user_schedules ADD COLUMN IF NOT EXISTS building VARCHAR(50);`);
     await pool.query(`ALTER TABLE user_schedules ADD COLUMN IF NOT EXISTS room VARCHAR(50);`);
+    await pool.query(`ALTER TABLE user_schedules ADD COLUMN IF NOT EXISTS color VARCHAR(20) DEFAULT '#002B49';`);
     await pool.query(
       `CREATE UNIQUE INDEX IF NOT EXISTS idx_user_schedules_user_course ON user_schedules (user_id, course_code);`
     );
@@ -360,7 +362,7 @@ app.get('/api/schedules', async (req: any, res: any) => {
   try {
     const userEmail = getUserEmailFromReq(req);
     const result = await pool.query(
-      `SELECT course_code as code, course_name as name, days, start_time as "startTime", end_time as "endTime", building, room 
+      `SELECT course_code as code, course_name as name, days, start_time as "startTime", end_time as "endTime", building, room, color 
        FROM user_schedules 
        WHERE user_id = $1 
        ORDER BY id DESC`,
@@ -374,14 +376,14 @@ app.get('/api/schedules', async (req: any, res: any) => {
 });
 
 app.get('/api/schedules/my-schedule', async (req: any, res: any) => {
-  const userEmail = getRequiredUserEmail(req, res);
+  const userEmail = getRequiredUserEmail(req);
   if (!userEmail) {
     return res.status(401).json({ error: 'Unauthorized: No token provided.' });
   }
 
   try {
     const result = await pool.query(
-      `SELECT course_code as code, course_name as name, days, start_time as "startTime", end_time as "endTime", building, room 
+      `SELECT course_code as code, course_name as name, days, start_time as "startTime", end_time as "endTime", building, room, color 
        FROM user_schedules 
        WHERE user_id = $1 
        ORDER BY id DESC`,
@@ -398,7 +400,7 @@ const handleAddCourse = async (req: any, res: any) => {
   try {
     const userEmail = getUserEmailFromReq(req);
     const c = req.body;
-    const code = c.code || c.course_code;
+    const code = (c.code || c.course_code || '').trim();
     const name = c.name || c.course_name || code;
     const days = Array.isArray(c.days)
       ? c.days
@@ -414,21 +416,38 @@ const handleAddCourse = async (req: any, res: any) => {
       return res.status(400).json({ error: 'Course code is required.' });
     }
 
+    const existingRes = await pool.query(
+      `SELECT color FROM user_schedules WHERE user_id = $1 AND TRIM(course_code) = $2`,
+      [userEmail, code]
+    );
+    const existingColor = existingRes.rows[0]?.color;
+    const color =
+      c.color && c.color !== '#002B49'
+        ? c.color
+        : existingColor && existingColor !== '#002B49'
+        ? existingColor
+        : c.color || existingColor || '#002B49';
+
     await pool.query(
-      `INSERT INTO user_schedules (user_id, course_code, course_name, days, start_time, end_time, building, room)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      `INSERT INTO user_schedules (user_id, course_code, course_name, days, start_time, end_time, building, room, color)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
        ON CONFLICT (user_id, course_code) DO UPDATE SET 
          course_name = EXCLUDED.course_name,
          days = EXCLUDED.days,
          start_time = EXCLUDED.start_time,
          end_time = EXCLUDED.end_time,
          building = EXCLUDED.building,
-         room = EXCLUDED.room`,
-      [userEmail, code, name, days, startTime, endTime, building, room]
+         room = EXCLUDED.room,
+         color = CASE
+           WHEN EXCLUDED.color IS NOT NULL AND EXCLUDED.color <> '#002B49' THEN EXCLUDED.color
+           WHEN user_schedules.color IS NOT NULL AND user_schedules.color <> '#002B49' THEN user_schedules.color
+           ELSE COALESCE(EXCLUDED.color, user_schedules.color, '#002B49')
+         END`,
+      [userEmail, code, name, days, startTime, endTime, building, room, color]
     );
 
     const updatedList = await pool.query(
-      `SELECT course_code as code, course_name as name, days, start_time as "startTime", end_time as "endTime", building, room 
+      `SELECT course_code as code, course_name as name, days, start_time as "startTime", end_time as "endTime", building, room, color 
        FROM user_schedules 
        WHERE user_id = $1 
        ORDER BY id DESC`,
@@ -445,19 +464,63 @@ const handleAddCourse = async (req: any, res: any) => {
 app.post('/api/schedules', handleAddCourse);
 app.post('/api/schedules/add', handleAddCourse);
 
+// Persist single-course color changes immediately to PostgreSQL
+app.patch('/api/schedules/:code/color', async (req: any, res: any) => {
+  try {
+    const userEmail = getUserEmailFromReq(req);
+    const courseCode = decodeURIComponent(req.params.code).trim();
+    const { color } = req.body || {};
+
+    if (!courseCode || !color) {
+      return res.status(400).json({ error: 'Course code and color are required.' });
+    }
+
+    await pool.query(
+      `UPDATE user_schedules
+       SET color = $1
+       WHERE user_id = $2 AND TRIM(course_code) = $3`,
+      [color, userEmail, courseCode]
+    );
+
+    return res.json({ success: true, code: courseCode, color });
+  } catch (err: any) {
+    console.error('Update Course Color Error:', err);
+    return res.status(500).json({ error: 'Failed to update course color.' });
+  }
+});
+
 app.post('/api/schedules/sync', async (req: any, res: any) => {
   try {
     const userEmail = getUserEmailFromReq(req);
-    const { courses } = req.body;
+    const { courses, replaceAll } = req.body;
 
     if (!courses || !Array.isArray(courses)) {
       return res.status(400).json({ error: 'Invalid course payload.' });
     }
 
-    await pool.query('DELETE FROM user_schedules WHERE user_id = $1', [userEmail]);
+    const existingColorsRes = await pool.query(
+      'SELECT course_code, color FROM user_schedules WHERE user_id = $1',
+      [userEmail]
+    );
+    const existingColors: Record<string, string> = {};
+    for (const row of existingColorsRes.rows) {
+      if (row.course_code && row.color) {
+        existingColors[row.course_code.trim()] = row.color;
+      }
+    }
+
+    // Only delete existing rows when explicitly replacing/clearing the whole schedule
+    if (replaceAll === true || courses.length === 0) {
+      await pool.query('DELETE FROM user_schedules WHERE user_id = $1', [userEmail]);
+    }
+
+    const seenCodes = new Set<string>();
 
     for (const c of courses) {
-      const code = c.code || c.course_code;
+      const code = (c.code || c.course_code || '').trim();
+      if (!code || seenCodes.has(code)) continue;
+      seenCodes.add(code);
+
       const name = c.name || code;
       const days = Array.isArray(c.days)
         ? c.days
@@ -468,18 +531,30 @@ app.post('/api/schedules/sync', async (req: any, res: any) => {
       const endTime = c.endTime || c.end_time || '11:15 AM';
       const building = c.building || 'ECS';
       const room = c.room || '100';
+      const incomingColor = c.color && c.color !== '#002B49' ? c.color : undefined;
+      const color = incomingColor || existingColors[code] || c.color || '#002B49';
 
-      if (code) {
-        await pool.query(
-          `INSERT INTO user_schedules (user_id, course_code, course_name, days, start_time, end_time, building, room)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-          [userEmail, code, name, days, startTime, endTime, building, room]
-        );
-      }
+      await pool.query(
+        `INSERT INTO user_schedules (user_id, course_code, course_name, days, start_time, end_time, building, room, color)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         ON CONFLICT (user_id, course_code) DO UPDATE SET
+           course_name = EXCLUDED.course_name,
+           days = EXCLUDED.days,
+           start_time = EXCLUDED.start_time,
+           end_time = EXCLUDED.end_time,
+           building = EXCLUDED.building,
+           room = EXCLUDED.room,
+           color = CASE
+             WHEN EXCLUDED.color IS NOT NULL AND EXCLUDED.color <> '#002B49' THEN EXCLUDED.color
+             WHEN user_schedules.color IS NOT NULL AND user_schedules.color <> '#002B49' THEN user_schedules.color
+             ELSE COALESCE(EXCLUDED.color, user_schedules.color, '#002B49')
+           END`,
+        [userEmail, code, name, days, startTime, endTime, building, room, color]
+      );
     }
 
     const updatedList = await pool.query(
-      `SELECT course_code as code, course_name as name, days, start_time as "startTime", end_time as "endTime", building, room 
+      `SELECT course_code as code, course_name as name, days, start_time as "startTime", end_time as "endTime", building, room, color 
        FROM user_schedules 
        WHERE user_id = $1 
        ORDER BY id DESC`,
@@ -516,6 +591,7 @@ app.delete('/api/schedules/:code', async (req: any, res: any) => {
 });
 
 app.use('/api/schedules', scheduleRouter);
+app.use('/api/bus', busTrackerRouter);
 
 // ----------------------------------------------------
 // PHASE 1: CAMPUS ACCOUNTS, AUTH, 2FA/MFA & PROFILE
@@ -819,7 +895,6 @@ app.post('/api/auth/login', async (req: any, res: any) => {
         `,
       });
     }
-
 
     return res.status(200).json({
       requires2FA: true,
@@ -1146,13 +1221,18 @@ app.post('/api/v1/schedule/upload-image', upload.single('file'), async (req: any
 
         try {
           await pool.query(
-            'DELETE FROM user_schedules WHERE user_id = $1 AND course_code = $2',
-            [userEmail, courseCode]
-          );
-          await pool.query(
             `
             INSERT INTO user_schedules (user_id, course_code, course_name, days, start_time, end_time, building, room, time_window, location)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            ON CONFLICT (user_id, course_code) DO UPDATE SET
+              course_name = EXCLUDED.course_name,
+              days = EXCLUDED.days,
+              start_time = EXCLUDED.start_time,
+              end_time = EXCLUDED.end_time,
+              building = EXCLUDED.building,
+              room = EXCLUDED.room,
+              time_window = EXCLUDED.time_window,
+              location = EXCLUDED.location
           `,
             [
               userEmail,
@@ -1181,7 +1261,7 @@ app.post('/api/v1/schedule/upload-image', upload.single('file'), async (req: any
           `,
             [courseCode, courseCode]
           );
-        } catch (dbErr) {}
+        } catch {}
 
         try {
           await pool.query(
@@ -1193,7 +1273,7 @@ app.post('/api/v1/schedule/upload-image', upload.single('file'), async (req: any
           `,
             [userEmail, courseCode, courseCode]
           );
-        } catch (dbErr) {}
+        } catch {}
       }
     }
 
@@ -1296,13 +1376,18 @@ app.post('/api/v1/schedule/upload-ics', upload.single('file'), async (req: any, 
 
             try {
               await pool.query(
-                'DELETE FROM user_schedules WHERE user_id = $1 AND course_code = $2',
-                [userEmail, summary]
-              );
-              await pool.query(
                 `
                 INSERT INTO user_schedules (user_id, course_code, course_name, days, start_time, end_time, building, room, time_window, location)
                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                ON CONFLICT (user_id, course_code) DO UPDATE SET
+                  course_name = EXCLUDED.course_name,
+                  days = EXCLUDED.days,
+                  start_time = EXCLUDED.start_time,
+                  end_time = EXCLUDED.end_time,
+                  building = EXCLUDED.building,
+                  room = EXCLUDED.room,
+                  time_window = EXCLUDED.time_window,
+                  location = EXCLUDED.location
               `,
                 [
                   userEmail,
@@ -1331,7 +1416,7 @@ app.post('/api/v1/schedule/upload-ics', upload.single('file'), async (req: any, 
               `,
                 [summary, summary, daysArr, startTimeStr, endTimeStr, locationVal, 'Room 101']
               );
-            } catch (dbErr) {}
+            } catch {}
 
             try {
               await pool.query(
@@ -1343,7 +1428,7 @@ app.post('/api/v1/schedule/upload-ics', upload.single('file'), async (req: any, 
               `,
                 [userEmail, summary, summary, daysArr, startTimeStr, endTimeStr, locationVal, 'Room 101']
               );
-            } catch (dbErr) {}
+            } catch {}
           }
         }
         currentEvent = null;
@@ -1383,7 +1468,7 @@ app.post('/api/auth/change-password', async (req: any, res: any) => {
     let decoded: any;
     try {
       decoded = jwt.verify(token, JWT_SECRET);
-    } catch (err) {
+    } catch {
       return res.status(401).json({ error: 'Invalid or expired authentication token.' });
     }
 
@@ -1701,8 +1786,13 @@ const handleCreateListing = async (req: any, res: any) => {
     const userEmail = getUserEmailFromReq(req);
     const { title, description, price } = req.body;
 
-    if (!title || !price) {
+    if (!title || price === undefined || price === null || price === '') {
       return res.status(400).json({ error: 'Title and price are required.' });
+    }
+
+    const numericPrice = Number(price);
+    if (Number.isNaN(numericPrice) || numericPrice < 0) {
+      return res.status(400).json({ error: 'Price must be a valid non-negative number.' });
     }
 
     let imageUri = null;
@@ -1718,7 +1808,7 @@ const handleCreateListing = async (req: any, res: any) => {
       VALUES ($1, $2, $3, $4, $5)
       RETURNING *;
     `,
-      [userEmail, title, description, price, imageUri]
+      [userEmail, String(title).trim(), description || '', numericPrice, imageUri]
     );
 
     rewards.awardPoints(userEmail, 20, 'Posted marketplace item with photo');
@@ -1731,6 +1821,89 @@ const handleCreateListing = async (req: any, res: any) => {
   } catch (err: any) {
     console.error('Create Listing Error:', err);
     res.status(500).json({ error: 'Failed to create marketplace listing.' });
+  }
+};
+
+const handleUpdateListing = async (req: any, res: any) => {
+  try {
+    const userEmail = getUserEmailFromReq(req).trim().toLowerCase();
+    const listingId = Number(req.params.id);
+    const { title, description, price } = req.body || {};
+
+    if (!Number.isInteger(listingId) || listingId <= 0) {
+      return res.status(400).json({ error: 'Invalid listing ID.' });
+    }
+
+    const existing = await pool.query(
+      'SELECT seller_email FROM marketplace_listings WHERE id = $1',
+      [listingId]
+    );
+
+    if (existing.rows.length === 0) {
+      return res.status(404).json({ error: 'Listing not found.' });
+    }
+
+    const ownerEmail = String(existing.rows[0].seller_email || '').trim().toLowerCase();
+    if (ownerEmail !== userEmail && req.authUser?.role !== 'admin') {
+      return res.status(403).json({ error: 'Forbidden: Only the seller can edit this listing.' });
+    }
+
+    const parsedPrice =
+      price !== undefined && price !== null && price !== '' ? Number(price) : null;
+    if (parsedPrice !== null && (Number.isNaN(parsedPrice) || parsedPrice < 0)) {
+      return res.status(400).json({ error: 'Price must be a valid non-negative number.' });
+    }
+
+    const cleanedTitle =
+      typeof title === 'string' && title.trim().length > 0 ? title.trim() : null;
+    const cleanedDescription =
+      typeof description === 'string' ? description : null;
+
+    const result = await pool.query(
+      `UPDATE marketplace_listings
+       SET title = COALESCE($1, title),
+           description = COALESCE($2, description),
+           price = COALESCE($3, price)
+       WHERE id = $4
+       RETURNING *;`,
+      [cleanedTitle, cleanedDescription, parsedPrice, listingId]
+    );
+
+    return res.json({ success: true, listing: result.rows[0] });
+  } catch (err: any) {
+    console.error('Update Listing Error:', err);
+    return res.status(500).json({ error: 'Failed to update marketplace listing.' });
+  }
+};
+
+const handleDeleteListing = async (req: any, res: any) => {
+  try {
+    const userEmail = getUserEmailFromReq(req).trim().toLowerCase();
+    const listingId = Number(req.params.id);
+
+    if (!Number.isInteger(listingId) || listingId <= 0) {
+      return res.status(400).json({ error: 'Invalid listing ID.' });
+    }
+
+    const existing = await pool.query(
+      'SELECT seller_email FROM marketplace_listings WHERE id = $1',
+      [listingId]
+    );
+
+    if (existing.rows.length === 0) {
+      return res.status(404).json({ error: 'Listing not found.' });
+    }
+
+    const ownerEmail = String(existing.rows[0].seller_email || '').trim().toLowerCase();
+    if (ownerEmail !== userEmail && req.authUser?.role !== 'admin') {
+      return res.status(403).json({ error: 'Forbidden: Only the seller can delete this listing.' });
+    }
+
+    await pool.query('DELETE FROM marketplace_listings WHERE id = $1', [listingId]);
+    return res.json({ success: true, message: 'Listing deleted successfully.' });
+  } catch (err: any) {
+    console.error('Delete Listing Error:', err);
+    return res.status(500).json({ error: 'Failed to delete marketplace listing.' });
   }
 };
 
@@ -1748,6 +1921,28 @@ app.post(
   authorizeMarketplaceUser({ allowedRoles: ALLOWED_MARKETPLACE_ROLES }),
   upload.single('image'),
   handleCreateListing
+);
+
+app.put(
+  '/api/v1/marketplace/listings/:id',
+  authorizeMarketplaceUser({ allowedRoles: ALLOWED_MARKETPLACE_ROLES }),
+  handleUpdateListing
+);
+app.put(
+  '/api/marketplace/listings/:id',
+  authorizeMarketplaceUser({ allowedRoles: ALLOWED_MARKETPLACE_ROLES }),
+  handleUpdateListing
+);
+
+app.delete(
+  '/api/v1/marketplace/listings/:id',
+  authorizeMarketplaceUser({ allowedRoles: ALLOWED_MARKETPLACE_ROLES }),
+  handleDeleteListing
+);
+app.delete(
+  '/api/marketplace/listings/:id',
+  authorizeMarketplaceUser({ allowedRoles: ALLOWED_MARKETPLACE_ROLES }),
+  handleDeleteListing
 );
 
 app.post(
@@ -1907,6 +2102,53 @@ app.post('/api/rewards/award', (req, res) => {
   return res.json({ success: true, profile });
 });
 
+app.post('/api/rewards/redeem', async (req: any, res: any) => {
+  const { userId, email, rewardTitle, pointCost, points } = req.body || {};
+  const recipientEmail = String(email || userId || getUserEmailFromReq(req))
+    .trim()
+    .toLowerCase();
+  const cost = Number(pointCost ?? points);
+
+  if (!recipientEmail || !rewardTitle || !Number.isFinite(cost) || cost <= 0) {
+    return res
+      .status(400)
+      .json({ error: 'recipient email/userId, rewardTitle, and pointCost are required.' });
+  }
+
+  const result = rewards.redeemReward(recipientEmail, rewardTitle, cost);
+  if (!result.success) {
+    return res.status(400).json({ error: result.error || 'Unable to redeem award.' });
+  }
+
+  let emailStatus = 'Not Sent (SMTP Not Configured)';
+  try {
+    if (process.env.EMAIL_USER && process.env.EMAIL_PASS) {
+      await sendRewardRedemptionEmail(
+        recipientEmail,
+        result.rewardTitle!,
+        result.pointsSpent!,
+        result.remainingPoints!
+      );
+      emailStatus = 'Sent Successfully';
+      console.log(`✅ Award redemption email sent to ${recipientEmail} for "${result.rewardTitle}"`);
+    } else {
+      console.warn('Skipping award email: EMAIL_USER or EMAIL_PASS is missing.');
+    }
+  } catch (err: any) {
+    console.error('❌ Failed to send award redemption email:', err.message || err);
+    emailStatus = `Failed to Send: ${err.message || 'Unknown error'}`;
+  }
+
+  return res.json({
+    success: true,
+    message: `Redeemed ${result.rewardTitle}`,
+    pointsSpent: result.pointsSpent,
+    remainingPoints: result.remainingPoints,
+    profile: result.profile,
+    emailStatus,
+  });
+});
+
 app.get('/api/events', (req, res) => res.json(eventsAndClubs.getEvents()));
 app.get('/api/clubs', (req, res) => res.json(eventsAndClubs.getClubs()));
 
@@ -1950,8 +2192,6 @@ app.post('/api/events/:id/rsvp', async (req, res) => {
   }
 });
 
-
-// Inside server.ts where `app` and `express.json()` middleware are set up:
 const handleRsvpConfirm = async (req: express.Request, res: express.Response) => {
   const { email, eventTitle, eventDate, eventLocation, organization } = req.body;
 
@@ -1977,6 +2217,7 @@ const handleRsvpConfirm = async (req: express.Request, res: express.Response) =>
 
 app.post('/api/v1/events/rsvp-confirm', handleRsvpConfirm);
 app.post('/api/events/rsvp-confirm', handleRsvpConfirm);
+
 io.on('connection', (socket: Socket) => {
   const connectedUser = socket.data.user || {};
   console.log(

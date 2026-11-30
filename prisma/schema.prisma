@@ -6,17 +6,24 @@ datasource db {
   provider = "postgresql"
 }
 
+enum StudyMode {
+  IN_PERSON
+  REMOTE
+  HYBRID
+}
+
 model User {
-  id               String            @id
-  email            String            @unique
+  id               String             @id
+  email            String             @unique
   name             String
-  points           Int               @default(340)
-  badges           String[]          @default(["New Student", "Campus Helper"])
-  createdAt        DateTime          @default(now())
+  points           Int                @default(340)
+  badges           String[]           @default(["New Student", "Campus Helper"])
+  createdAt        DateTime           @default(now())
   rsvps            EventRSVP[]
   posts            MarketplaceItem[]
-  receivedMessages Message[]         @relation("ReceivedMessages")
-  sentMessages     Message[]         @relation("SentMessages")
+  receivedMessages Message[]          @relation("ReceivedMessages")
+  sentMessages     Message[]          @relation("SentMessages")
+  studyGroups      StudyGroupMember[]
 }
 
 model SafeMeetupZone {
@@ -81,4 +88,27 @@ model EventRSVP {
   status  String      @default("Attending")
   event   CampusEvent @relation(fields: [eventId], references: [id])
   user    User        @relation(fields: [userId], references: [id])
+}
+
+model StudyGroup {
+  id          String             @id @default(uuid())
+  courseCode  String
+  title       String
+  description String
+  mode        StudyMode
+  maxMembers  Int                @default(6)
+  members     StudyGroupMember[]
+  createdAt   DateTime           @default(now())
+}
+
+model StudyGroupMember {
+  id           String     @id @default(uuid())
+  studyGroupId String
+  userId       String
+  joinedAt     DateTime   @default(now())
+  group        StudyGroup @relation(fields: [studyGroupId], references: [id], onDelete: Cascade)
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([studyGroupId, userId])
+  @@index([userId])
 }

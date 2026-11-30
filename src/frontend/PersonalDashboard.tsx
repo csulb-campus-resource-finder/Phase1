@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 
 interface SavedLocation {
   id: string;
@@ -6,6 +6,8 @@ interface SavedLocation {
   category: string;
   note: string;
 }
+
+const DEFAULT_STARTING_POINTS = 345;
 
 export const PersonalDashboard: React.FC = () => {
   const [savedLocations, setSavedLocations] = useState<SavedLocation[]>([
@@ -19,7 +21,7 @@ export const PersonalDashboard: React.FC = () => {
   const [isEditingName, setIsEditingName] = useState<boolean>(false);
   const [tempName, setTempName] = useState<string>('Nadhirah Michael-Ho');
 
-  const [perkPoints, setPerkPoints] = useState<number>(340);
+  const [perkPoints, setPerkPoints] = useState<number>(DEFAULT_STARTING_POINTS);
   const [notificationsEnabled, setNotificationsEnabled] = useState<boolean>(true);
   const [accessibilityHighContrast, setAccessibilityHighContrast] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -30,7 +32,38 @@ export const PersonalDashboard: React.FC = () => {
   const [newNote, setNewNote] = useState('');
   const [showAddForm, setShowAddForm] = useState(false);
 
-  // Load user name and session data on mount
+  const getUserEmail = useCallback((): string => {
+    try {
+      const storedUser = localStorage.getItem('sso_user');
+      if (storedUser) {
+        const parsed = JSON.parse(storedUser);
+        if (parsed?.email) {
+          return String(parsed.email).trim().toLowerCase();
+        }
+      }
+    } catch {}
+    return 'guest';
+  }, []);
+
+  const getPointsStorageKey = useCallback((): string => {
+    return `csulb_perk_points_${getUserEmail()}`;
+  }, [getUserEmail]);
+
+  const syncPointsFromStorage = useCallback(() => {
+    try {
+      const key = getPointsStorageKey();
+      const saved = localStorage.getItem(key);
+      if (saved !== null && !Number.isNaN(Number(saved))) {
+        setPerkPoints(Number(saved));
+      } else {
+        setPerkPoints(DEFAULT_STARTING_POINTS);
+      }
+    } catch (e) {
+      console.error('Failed to load perk points from storage', e);
+    }
+  }, [getPointsStorageKey]);
+
+  // Load user name, session data, and synced perk points on mount
   useEffect(() => {
     try {
       const storedUser = localStorage.getItem('sso_user');
@@ -44,7 +77,16 @@ export const PersonalDashboard: React.FC = () => {
     } catch (e) {
       console.error('Failed to load user profile from storage', e);
     }
-  }, []);
+
+    syncPointsFromStorage();
+    window.addEventListener('csulb:points-updated', syncPointsFromStorage);
+    window.addEventListener('storage', syncPointsFromStorage);
+
+    return () => {
+      window.removeEventListener('csulb:points-updated', syncPointsFromStorage);
+      window.removeEventListener('storage', syncPointsFromStorage);
+    };
+  }, [syncPointsFromStorage]);
 
   // Handle saving updated student name
   const handleSaveName = (e: React.FormEvent) => {
@@ -93,13 +135,44 @@ export const PersonalDashboard: React.FC = () => {
     setTimeout(() => setStatusMessage(null), 3000);
   };
 
-  // Handle redeeming perk points
-  const handleRedeemPoints = () => {
+  // Handle redeeming perk points in sync with App & backend
+  const handleRedeemPoints = async () => {
     if (perkPoints < 100) {
       alert('You need at least 100 Beach Perks points to redeem a reward!');
       return;
     }
-    setPerkPoints(prev => prev - 100);
+
+    const email = getUserEmail();
+    const storageKey = getPointsStorageKey();
+    let nextPoints = perkPoints - 100;
+
+    try {
+      if (email && email !== 'guest') {
+        const res = await fetch('/api/rewards/redeem', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            userId: email,
+            email,
+            rewardTitle: 'Campus Reward Voucher (100 PTS)',
+            pointCost: 100,
+          }),
+        });
+        const data = await res.json();
+        if (res.ok && data?.profile && typeof data.profile.points === 'number') {
+          nextPoints = data.profile.points;
+        }
+      }
+    } catch {
+      // Fall back to local point deduction if offline or endpoint unavailable
+    }
+
+    setPerkPoints(nextPoints);
+    try {
+      localStorage.setItem(storageKey, String(nextPoints));
+      window.dispatchEvent(new Event('csulb:points-updated'));
+    } catch {}
+
     setStatusMessage('🎉 Successfully redeemed 100 Beach Perks points for a campus reward voucher!');
     setTimeout(() => setStatusMessage(null), 4000);
   };

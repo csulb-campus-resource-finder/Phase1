@@ -34,11 +34,50 @@ import {
   CSULB_ENGAGE_ORGS_URL,
 } from '../events/liveEventsService.js';
 import { getActiveMarketplaceSession, buildMarketplaceHeaders } from '../utils/marketplaceAuth.js';
+import { StudyGroupsView } from '../StudyGroupsViews';
+
 
 // Dynamically resolves and creates URL references to asset files.
 const logoImage = new URL('../logo.png', import.meta.url).href;
 const campusBgImage = new URL('../campus-bg.jpg', import.meta.url).href;
+export const CLASS_COLOR_PALETTE = [
+  { name: 'CSULB Gold', hex: '#FFC72C', bg: '#FFFBEB', border: '#F59E0B', text: '#92400E' },
+  { name: 'Beach Navy', hex: '#002B49', bg: '#F0F9FF', border: '#0284C7', text: '#0369A1' },
+  { name: 'Emerald', hex: '#059669', bg: '#ECFDF5', border: '#10B981', text: '#065F46' },
+  { name: 'Purple', hex: '#7C3AED', bg: '#F5F3FF', border: '#8B5CF6', text: '#5B21B6' },
+  { name: 'Coral Red', hex: '#DC2626', bg: '#FEF2F2', border: '#EF4444', text: '#991B1B' },
+  { name: 'Teal', hex: '#0D9488', bg: '#F0FDFA', border: '#14B8A6', text: '#115E59' },
+];
 
+const SCHEDULE_COLORS_KEY = 'csulb_schedule_course_colors';
+
+export function getCourseColorsMap(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(SCHEDULE_COLORS_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function setCourseColor(courseCode: string, hexColor: string): Record<string, string> {
+  const current = getCourseColorsMap();
+  const updated = {
+    ...current,
+    [courseCode.trim()]: hexColor,
+  };
+  try {
+    localStorage.setItem(SCHEDULE_COLORS_KEY, JSON.stringify(updated));
+    window.dispatchEvent(new Event('csulb:schedule-colors-updated'));
+  } catch {}
+  return updated;
+}
+
+export function getDefaultColorForCourse(courseCode: string, index = 0): string {
+  const saved = getCourseColorsMap()[courseCode.trim()];
+  if (saved) return saved;
+  return CLASS_COLOR_PALETTE[index % CLASS_COLOR_PALETTE.length].hex;
+}
 // Interface definitions for schedule parsers
 interface ParsedClass {
   course_code: string;
@@ -219,11 +258,17 @@ function CreateListingFormWithPhoto({
       return;
     }
 
+    const numericPrice = Number(price);
+    if (Number.isNaN(numericPrice) || numericPrice < 0) {
+      alert('Price must be $0.00 or greater.');
+      return;
+    }
+
     setLoading(true);
 
     const formData = new FormData();
     formData.append('title', title);
-    formData.append('price', price);
+    formData.append('price', String(numericPrice));
     formData.append('description', description);
     if (imageFile) {
       formData.append('image', imageFile);
@@ -281,7 +326,7 @@ function CreateListingFormWithPhoto({
 
       <div style={{ marginBottom: '14px' }}>
         <label style={{ display: 'block', fontSize: '13px', fontWeight: '700', marginBottom: '6px', color: '#374151' }}>Price ($)</label>
-        <input type="number" step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="45.00" required style={{ width: '100%', padding: '10px', borderRadius: '0.5rem', border: '1px solid #D1D5DB', boxSizing: 'border-box' }} />
+        <input type="number" step="0.01" min="0" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="45.00" required style={{ width: '100%', padding: '10px', borderRadius: '0.5rem', border: '1px solid #D1D5DB', boxSizing: 'border-box' }} />
       </div>
 
       <div style={{ marginBottom: '14px' }}>
@@ -432,7 +477,6 @@ function CampusEventsAndClubsView({
       setEvents([...eventsService.getEvents()]);
       onRsvpSuccess();
 
-      // Trigger backend RSVP confirmation email
       try {
         let res = await fetch('/api/v1/events/rsvp-confirm', {
           method: 'POST',
@@ -475,6 +519,7 @@ function CampusEventsAndClubsView({
       alert('You have already RSVPed for this event.');
     }
   };
+
   return (
     <div>
       <h3 style={{ fontSize: '18px', fontWeight: '800', color: '#111827', marginBottom: '16px' }}>
@@ -659,11 +704,26 @@ function CampusEventsAndClubsView({
   );
 }
 
-function PostgresMarketplaceFeed({ refreshKey, onOpenChat }: { refreshKey: number; onOpenChat: (listing: Listing) => void }) {
+function PostgresMarketplaceFeed({
+  refreshKey,
+  currentUserEmail,
+  currentUserRole,
+  onOpenChat,
+}: {
+  refreshKey: number;
+  currentUserEmail: string;
+  currentUserRole: string;
+  onOpenChat: (listing: Listing) => void;
+}) {
   const [listings, setListings] = useState<Listing[]>([]);
   const [loading, setLoading] = useState(true);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editPrice, setEditPrice] = useState('');
+  const [editDescription, setEditDescription] = useState('');
 
   useEffect(() => {
+    setLoading(true);
     fetch('/api/v1/marketplace/listings')
       .then((res) => res.json())
       .then((data) => {
@@ -672,6 +732,70 @@ function PostgresMarketplaceFeed({ refreshKey, onOpenChat }: { refreshKey: numbe
       .catch((err) => console.error('Failed to fetch marketplace listings', err))
       .finally(() => setLoading(false));
   }, [refreshKey]);
+
+  const getAuthHeaders = () => {
+    const headers = buildMarketplaceHeaders(true);
+    if (currentUserEmail) headers['x-user-email'] = currentUserEmail;
+    if (currentUserRole) headers['x-user-role'] = currentUserRole;
+    return headers;
+  };
+
+  const startEditing = (item: Listing) => {
+    setEditingId(item.id);
+    setEditTitle(item.title);
+    setEditPrice(String(item.price));
+    setEditDescription(item.description || '');
+  };
+
+  const handleSaveEdit = async (listingId: number) => {
+    const numericPrice = Number(editPrice);
+    if (!editTitle.trim() || Number.isNaN(numericPrice) || numericPrice < 0) {
+      alert('Please enter a valid title and a price of $0.00 or higher.');
+      return;
+    }
+
+    try {
+      const res = await fetch(`/api/v1/marketplace/listings/${listingId}`, {
+        method: 'PUT',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          title: editTitle.trim(),
+          price: numericPrice,
+          description: editDescription,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.error || 'Failed to update listing.');
+        return;
+      }
+      setListings((prev) =>
+        prev.map((row) => (row.id === listingId ? data.listing : row))
+      );
+      setEditingId(null);
+    } catch {
+      alert('Network error updating listing.');
+    }
+  };
+
+  const handleDelete = async (listingId: number) => {
+    if (!window.confirm('Delete this listing?')) return;
+
+    try {
+      const res = await fetch(`/api/v1/marketplace/listings/${listingId}`, {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.error || 'Failed to delete listing.');
+        return;
+      }
+      setListings((prev) => prev.filter((row) => row.id !== listingId));
+    } catch {
+      alert('Network error deleting listing.');
+    }
+  };
 
   if (loading) return <p style={{ textAlign: 'center', color: '#6B7280' }}>Loading marketplace listings from NeonDB...</p>;
 
@@ -685,39 +809,111 @@ function PostgresMarketplaceFeed({ refreshKey, onOpenChat }: { refreshKey: numbe
         <p style={{ textAlign: 'center', color: '#6B7280', padding: '40px' }}>No marketplace listings found. Post the first one above!</p>
       ) : (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '20px' }}>
-          {listings.map((item) => (
-            <div key={item.id} style={{ background: '#FFFFFF', border: '1px solid #E5E7EB', borderRadius: '1rem', overflow: 'hidden', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-              <div>
-                <div style={{ height: '160px', background: '#F3F4F6' }}>
-                  {item.image_data ? (
-                    <img src={item.image_data} alt={item.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                  ) : (
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: '#9CA3AF', fontSize: '13px' }}>
-                      No Photo Available
+          {listings.map((item) => {
+            const isOwner =
+              Boolean(currentUserEmail) &&
+              String(item.seller_email || '').trim().toLowerCase() ===
+                currentUserEmail.trim().toLowerCase();
+            const isEditing = editingId === item.id;
+
+            return (
+              <div key={item.id} style={{ background: '#FFFFFF', border: '1px solid #E5E7EB', borderRadius: '1rem', overflow: 'hidden', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+                <div>
+                  <div style={{ height: '160px', background: '#F3F4F6' }}>
+                    {item.image_data ? (
+                      <img src={item.image_data} alt={item.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    ) : (
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: '#9CA3AF', fontSize: '13px' }}>
+                        No Photo Available
+                      </div>
+                    )}
+                  </div>
+                  <div style={{ padding: '16px' }}>
+                    {isEditing ? (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                        <input
+                          value={editTitle}
+                          onChange={(e) => setEditTitle(e.target.value)}
+                          placeholder="Title"
+                          style={{ padding: '8px', borderRadius: '0.5rem', border: '1px solid #D1D5DB', fontSize: '14px' }}
+                        />
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={editPrice}
+                          onChange={(e) => setEditPrice(e.target.value)}
+                          placeholder="Price"
+                          style={{ padding: '8px', borderRadius: '0.5rem', border: '1px solid #D1D5DB', fontSize: '14px' }}
+                        />
+                        <textarea
+                          rows={2}
+                          value={editDescription}
+                          onChange={(e) => setEditDescription(e.target.value)}
+                          placeholder="Description"
+                          style={{ padding: '8px', borderRadius: '0.5rem', border: '1px solid #D1D5DB', fontSize: '13px' }}
+                        />
+                      </div>
+                    ) : (
+                      <>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '8px' }}>
+                          <h4 style={{ margin: 0, fontSize: '16px', fontWeight: '800', color: '#111827' }}>{item.title}</h4>
+                          <span style={{ fontSize: '16px', fontWeight: '900', color: '#059669' }}>
+                            {Number(item.price) === 0 ? 'FREE' : `$${Number(item.price).toFixed(2)}`}
+                          </span>
+                        </div>
+                        <p style={{ fontSize: '13px', color: '#4B5563', marginBottom: '12px' }}>{item.description}</p>
+                      </>
+                    )}
+                    <p style={{ fontSize: '11px', color: '#9CA3AF', margin: '8px 0 0 0' }}>Seller: {item.seller_email}</p>
+                  </div>
+                </div>
+                <div style={{ padding: '0 16px 16px 16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {isEditing ? (
+                    <div style={{ display: 'flex', gap: '8px' }}>
+                      <button
+                        onClick={() => handleSaveEdit(item.id)}
+                        style={{ flex: 1, background: '#059669', color: '#FFFFFF', border: 'none', padding: '9px', borderRadius: '0.75rem', fontWeight: '800', cursor: 'pointer', fontSize: '13px' }}
+                      >
+                        Save
+                      </button>
+                      <button
+                        onClick={() => setEditingId(null)}
+                        style={{ flex: 1, background: '#E5E7EB', color: '#374151', border: 'none', padding: '9px', borderRadius: '0.75rem', fontWeight: '800', cursor: 'pointer', fontSize: '13px' }}
+                      >
+                        Cancel
+                      </button>
                     </div>
+                  ) : (
+                    <>
+                      <button
+                        onClick={() => onOpenChat(item)}
+                        style={{ width: '100%', background: '#002B49', color: '#FFC72C', border: 'none', padding: '10px', borderRadius: '0.75rem', fontWeight: '800', cursor: 'pointer', fontSize: '14px' }}
+                      >
+                        💬 Contact Seller
+                      </button>
+                      {isOwner && (
+                        <div style={{ display: 'flex', gap: '8px' }}>
+                          <button
+                            onClick={() => startEditing(item)}
+                            style={{ flex: 1, background: '#FFC72C', color: '#111827', border: 'none', padding: '8px', borderRadius: '0.75rem', fontWeight: '800', cursor: 'pointer', fontSize: '13px' }}
+                          >
+                            ✏️ Edit
+                          </button>
+                          <button
+                            onClick={() => handleDelete(item.id)}
+                            style={{ flex: 1, background: '#DC2626', color: '#FFFFFF', border: 'none', padding: '8px', borderRadius: '0.75rem', fontWeight: '800', cursor: 'pointer', fontSize: '13px' }}
+                          >
+                            🗑️ Delete
+                          </button>
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
-                <div style={{ padding: '16px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '8px' }}>
-                    <h4 style={{ margin: 0, fontSize: '16px', fontWeight: '800', color: '#111827' }}>{item.title}</h4>
-                    <span style={{ fontSize: '16px', fontWeight: '900', color: '#059669' }}>
-                      {Number(item.price) === 0 ? 'FREE' : `$${Number(item.price).toFixed(2)}`}
-                    </span>
-                  </div>
-                  <p style={{ fontSize: '13px', color: '#4B5563', marginBottom: '12px' }}>{item.description}</p>
-                  <p style={{ fontSize: '11px', color: '#9CA3AF', margin: 0 }}>Seller: {item.seller_email}</p>
-                </div>
               </div>
-              <div style={{ padding: '0 16px 16px 16px' }}>
-                <button
-                  onClick={() => onOpenChat(item)}
-                  style={{ width: '100%', background: '#002B49', color: '#FFC72C', border: 'none', padding: '10px', borderRadius: '0.75rem', fontWeight: '800', cursor: 'pointer', fontSize: '14px' }}
-                >
-                  💬 Contact Seller
-                </button>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>
@@ -1025,7 +1221,7 @@ export default function App() {
   const [currentUserAccount, setCurrentUserAccount] = useState<UserAccount | null>(null);
 
   // Navigation & Form Toggle states
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'schedule' | 'map' | 'indoor' | 'directory' | 'marketplace' | 'events' | 'rewards' | 'profile' | 'about'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'schedule' | 'map' | 'indoor' | 'directory' | 'marketplace' | 'events' | 'study-groups' | 'rewards' | 'profile' | 'about'>('dashboard');
   const [showManualForm, setShowManualForm] = useState(false);
   const [showOcrUploader, setShowOcrUploader] = useState(false);
   const [showIcsUploader, setShowIcsUploader] = useState(false);
@@ -1240,24 +1436,64 @@ export default function App() {
     setShowCreateListingForm(false);
     setMarketplaceRefreshKey((prev) => prev + 1);
     if (effectiveEmail) {
-      setUserProfile({ ...rewardsEngine.getProfile(effectiveEmail) });
+      const nextProfile = { ...rewardsEngine.getProfile(effectiveEmail) };
+      setUserProfile(nextProfile);
+      try {
+        localStorage.setItem(`csulb_perk_points_${effectiveEmail}`, String(nextProfile.points));
+        window.dispatchEvent(new Event('csulb:points-updated'));
+      } catch {}
     }
   };
 
   const handleRsvpUpdated = () => {
     if (effectiveEmail) {
-      setUserProfile({ ...rewardsEngine.getProfile(effectiveEmail) });
+      const nextProfile = { ...rewardsEngine.getProfile(effectiveEmail) };
+      setUserProfile(nextProfile);
+      try {
+        localStorage.setItem(`csulb_perk_points_${effectiveEmail}`, String(nextProfile.points));
+        window.dispatchEvent(new Event('csulb:points-updated'));
+      } catch {}
     }
   };
 
-  const handleCheckoutItem = (itemId: string) => {
+  const handleCheckoutItem = async (itemId: string) => {
     if (!effectiveEmail || !effectiveRole) {
       alert('Please sign in with both an email address and an assigned role to redeem rewards.');
       return;
     }
-    const res = rewardsEngine.purchaseItem(effectiveEmail, itemId);
-    setUserProfile({ ...res.profile });
-    alert(res.message);
+    const item = rewardsEngine.getCatalog().find((i) => i.id === itemId);
+    if (!item) {
+      alert('Item not found in catalog.');
+      return;
+    }
+
+    try {
+      const res = await fetch('/api/rewards/redeem', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: effectiveEmail,
+          email: effectiveEmail,
+          rewardTitle: item.name,
+          pointCost: item.cost,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.profile) {
+        const nextProfile = data.profile;
+        setUserProfile(nextProfile);
+        try {
+          localStorage.setItem(`csulb_perk_points_${effectiveEmail}`, String(nextProfile.points));
+          window.dispatchEvent(new Event('csulb:points-updated'));
+        } catch {}
+        alert(data.message || `Redeemed "${item.name}"! Check your email for confirmation.`);
+        return;
+      }
+    } catch {}
+
+    const localRes = rewardsEngine.purchaseItem(effectiveEmail, itemId);
+    setUserProfile({ ...localRes.profile });
+    alert(localRes.message);
   };
 
   // Step 0: Render LoginPortal or Forgot Password View
@@ -1782,6 +2018,12 @@ export default function App() {
           🎉 Events & Clubs
         </button>
         <button 
+          onClick={() => setActiveTab('study-groups')}
+          style={{ padding: '10px 18px', background: activeTab === 'study-groups' ? '#FFC72C' : '#FFFFFF', color: activeTab === 'study-groups' ? '#111827' : '#4B5563', border: '1px solid #D1D5DB', borderRadius: '0.75rem', fontWeight: '800', fontSize: '14px', cursor: 'pointer' }}
+        >
+          📚 Study Groups
+        </button>
+        <button 
           onClick={() => setActiveTab('rewards')}
           style={{ padding: '10px 18px', background: activeTab === 'rewards' ? '#FFC72C' : '#FFFFFF', color: activeTab === 'rewards' ? '#111827' : '#4B5563', border: '1px solid #D1D5DB', borderRadius: '0.75rem', fontWeight: '800', fontSize: '14px', cursor: 'pointer' }}
         >
@@ -1818,7 +2060,12 @@ export default function App() {
                 onPostSuccess={handleListingCreated}
               />
             )}
-            <PostgresMarketplaceFeed refreshKey={marketplaceRefreshKey} onOpenChat={handleOpenChat} />
+            <PostgresMarketplaceFeed
+              refreshKey={marketplaceRefreshKey}
+              currentUserEmail={effectiveEmail}
+              currentUserRole={effectiveRole}
+              onOpenChat={handleOpenChat}
+            />
           </>
         )}
         {activeTab === 'events' && (
@@ -1827,6 +2074,12 @@ export default function App() {
             onRsvpSuccess={handleRsvpUpdated}
           />
         )}
+        {activeTab === 'study-groups' && (
+          <StudyGroupsView
+            currentUserEmail={effectiveEmail || 'student@student.csulb.edu'}
+            onJoinedOrCreated={handleRsvpUpdated}
+          />
+      )}
         {activeTab === 'rewards' && (
           <RewardsShopView profile={userProfile} onCheckout={handleCheckoutItem} />
         )}

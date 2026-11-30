@@ -10,7 +10,89 @@ interface Course {
   endTime: string;            // Class end time (e.g., 11:15)
   building: string;           // Building location (e.g., ECS)
   room: string;               // Room number (e.g., 100)
+  color?: string;             // Optional persisted card accent color
   isCurrentlyActive?: boolean;// Optional flag indicating if the class is currently in session
+}
+
+export const CLASS_COLOR_PALETTE = [
+  { name: 'CSULB Gold', hex: '#FFC72C', bg: '#FFFBEB', border: '#F59E0B', text: '#92400E' },
+  { name: 'Beach Navy', hex: '#002B49', bg: '#F0F9FF', border: '#0284C7', text: '#0369A1' },
+  { name: 'Emerald', hex: '#059669', bg: '#ECFDF5', border: '#10B981', text: '#065F46' },
+  { name: 'Purple', hex: '#7C3AED', bg: '#F5F3FF', border: '#8B5CF6', text: '#5B21B6' },
+  { name: 'Coral Red', hex: '#DC2626', bg: '#FEF2F2', border: '#EF4444', text: '#991B1B' },
+  { name: 'Teal', hex: '#0D9488', bg: '#F0FDFA', border: '#14B8A6', text: '#115E59' },
+];
+
+const SCHEDULE_COLORS_KEY = 'csulb_schedule_course_colors';
+
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = (hex || '').replace('#', '').trim();
+  if (clean.length !== 6) return `rgba(0, 43, 73, ${alpha})`;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  if ([r, g, b].some(Number.isNaN)) return `rgba(0, 43, 73, ${alpha})`;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+export function getClassCardTheme(hexColor: string) {
+  return {
+    accent: hexColor,
+    background: hexToRgba(hexColor, 0.14),
+    border: hexToRgba(hexColor, 0.45),
+  };
+}
+
+export function getCourseColorsMap(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(SCHEDULE_COLORS_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function setCourseColor(courseCode: string, hexColor: string): Record<string, string> {
+  const current = getCourseColorsMap();
+  const updated = {
+    ...current,
+    [courseCode.trim()]: hexColor,
+  };
+  try {
+    localStorage.setItem(SCHEDULE_COLORS_KEY, JSON.stringify(updated));
+    window.dispatchEvent(new Event('csulb:schedule-colors-updated'));
+  } catch {}
+  return updated;
+}
+
+export async function persistCourseColor(
+  courseCode: string,
+  hexColor: string
+): Promise<Record<string, string>> {
+  const cleanCode = courseCode.trim();
+  const updated = setCourseColor(cleanCode, hexColor);
+
+  try {
+    const token = localStorage.getItem('sso_token');
+    await fetch(`/api/schedules/${encodeURIComponent(cleanCode)}/color`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`,
+      },
+      body: JSON.stringify({ color: hexColor }),
+    });
+  } catch (err) {
+    console.error('Failed to persist course color to server:', err);
+  }
+
+  return updated;
+}
+
+export function getDefaultColorForCourse(courseCode: string, index = 0): string {
+  const saved = getCourseColorsMap()[courseCode.trim()];
+  if (saved) return saved;
+  return CLASS_COLOR_PALETTE[index % CLASS_COLOR_PALETTE.length].hex;
 }
 
 // Defines and exports the ScheduleViewer functional React component.
@@ -21,6 +103,8 @@ export function ScheduleViewer() {
   const [loading, setLoading] = useState<boolean>(true);
   // State hook for storing and displaying any scheduling error messages.
   const [error, setError] = useState<string | null>(null);
+  // State hook for per-course card colors synced across forms, OCR/ICS, and inline pickers.
+  const [courseColors, setCourseColors] = useState<Record<string, string>>(() => getCourseColorsMap());
 
   // State hooks for handling inline course editing functionality.
   const [editingCode, setEditingCode] = useState<string | null>(null);
@@ -45,8 +129,31 @@ export function ScheduleViewer() {
         throw new Error(data.error || 'Failed to load schedule.');
       }
 
+      const loadedCourses: Course[] = data.courses || [];
       // Updates the courses state with the retrieved list or an empty array.
-      setCourses(data.courses || []);
+      setCourses(loadedCourses);
+
+      // Hydrate local color map from backend DB colors when present, falling back to localStorage if DB still has default '#002B49'.
+      const localMap = getCourseColorsMap();
+      const dbColors: Record<string, string> = {};
+      for (const c of loadedCourses) {
+        const key = c.code?.trim();
+        if (!key) continue;
+        if (c.color && c.color !== '#002B49') {
+          dbColors[key] = c.color;
+        } else if (localMap[key]) {
+          dbColors[key] = localMap[key];
+        }
+      }
+      if (Object.keys(dbColors).length > 0) {
+        setCourseColors((prev) => {
+          const merged = { ...prev, ...dbColors };
+          try {
+            localStorage.setItem(SCHEDULE_COLORS_KEY, JSON.stringify(merged));
+          } catch {}
+          return merged;
+        });
+      }
     } catch (err: any) {
       // Catches errors and stores the error message in state.
       setError(err.message);
@@ -56,9 +163,30 @@ export function ScheduleViewer() {
     }
   };
 
-  // useEffect hook to fetch the student schedule when the component mounts.
+  // useEffect hook to fetch the student schedule when the component mounts and when schedule events fire.
   useEffect(() => {
     fetchSchedule();
+    const handleScheduleUpdated = () => {
+      fetchSchedule();
+    };
+    window.addEventListener('csulb:schedule-updated', handleScheduleUpdated);
+    return () => {
+      window.removeEventListener('csulb:schedule-updated', handleScheduleUpdated);
+    };
+  }, []);
+
+  // useEffect hook to keep courseColors synced when classes are added or colors are changed.
+  useEffect(() => {
+    const handleColorsUpdated = () => {
+      setCourseColors(getCourseColorsMap());
+    };
+    handleColorsUpdated();
+    window.addEventListener('csulb:schedule-colors-updated', handleColorsUpdated);
+    window.addEventListener('storage', handleColorsUpdated);
+    return () => {
+      window.removeEventListener('csulb:schedule-colors-updated', handleColorsUpdated);
+      window.removeEventListener('storage', handleColorsUpdated);
+    };
   }, []);
 
   // Asynchronous function to handle deleting a course from the schedule.
@@ -97,14 +225,14 @@ export function ScheduleViewer() {
     try {
       const token = localStorage.getItem('sso_token');
       
-      // Sends an empty array to your sync endpoint to clear the schedule
+      // Sends an empty array with replaceAll: true to clear the schedule
       const res = await fetch('/api/schedules/sync', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`
         },
-        body: JSON.stringify({ courses: [] })
+        body: JSON.stringify({ courses: [], replaceAll: true })
       });
 
       if (res.ok) {
@@ -136,6 +264,11 @@ export function ScheduleViewer() {
       ? editForm.daysInput.split(',').map((d: string) => d.trim())
       : ['Mon', 'Wed'];
 
+    const resolvedColor =
+      courseColors[editForm.code?.trim()] ||
+      courseColors[editingCode?.trim() || ''] ||
+      '#002B49';
+
     // Constructs the updated course payload object.
     const payloadCourse = {
       code: editForm.code,
@@ -144,7 +277,8 @@ export function ScheduleViewer() {
       startTime: editForm.startTime,
       endTime: editForm.endTime,
       building: editForm.building,
-      room: editForm.room
+      room: editForm.room,
+      color: resolvedColor
     };
 
     try {
@@ -160,7 +294,7 @@ export function ScheduleViewer() {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`
         },
-        body: JSON.stringify({ courses: updatedCourses })
+        body: JSON.stringify({ courses: updatedCourses, replaceAll: true })
       });
 
       // If sync succeeds, update state, exit edit mode, and refresh schedule data.
@@ -220,17 +354,24 @@ export function ScheduleViewer() {
           {courses.map((course, idx) => {
             const isEditing = editingCode === course.code;
             const displayDays = Array.isArray(course.days) ? course.days.join(', ') : course.days;
+            const cardColor =
+              courseColors[course.code?.trim()] ||
+              course.color ||
+              CLASS_COLOR_PALETTE[idx % CLASS_COLOR_PALETTE.length].hex;
+            const cardTheme = getClassCardTheme(cardColor);
 
             return (
               <div 
                 key={idx} 
                 style={{ 
-                  background: course.isCurrentlyActive ? '#f0fdf4' : '#f9fafb', 
-                  border: `1px solid ${course.isCurrentlyActive ? '#bbf7d0' : '#e5e7eb'}`, 
-                  borderRadius: '6px', 
-                  padding: '15px',
+                  background: course.isCurrentlyActive ? '#f0fdf4' : cardTheme.background, 
+                  border: `1.5px solid ${course.isCurrentlyActive ? '#bbf7d0' : cardTheme.border}`, 
+                  borderLeft: `6px solid ${cardTheme.accent}`,
+                  borderRadius: '0.85rem', 
+                  padding: '18px',
                   position: 'relative',
-                  boxSizing: 'border-box'
+                  boxSizing: 'border-box',
+                  transition: 'background-color 0.2s ease, border-color 0.2s ease'
                 }}
               >
                 {/* Conditionally displays a "HAPPENING NOW" badge if the class is currently active */}
@@ -305,19 +446,54 @@ export function ScheduleViewer() {
                       <div>📍 <strong>Location:</strong> {course.building} {course.room}</div>
                     </div>
 
-                    <div style={{ display: 'flex', gap: '8px' }}>
+                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '12px', flexWrap: 'wrap' }}>
                       <button 
                         onClick={() => handleStartEdit(course)}
-                        style={{ background: '#2563eb', color: '#fff', border: 'none', padding: '4px 10px', borderRadius: '4px', cursor: 'pointer', fontSize: '12px', fontWeight: 'bold' }}
+                        style={{ background: '#2563eb', color: '#fff', border: 'none', padding: '6px 10px', borderRadius: '0.5rem', cursor: 'pointer', fontSize: '12px', fontWeight: 'bold' }}
                       >
                         ✏️ Edit
                       </button>
                       <button 
                         onClick={() => handleDelete(course.code)}
-                        style={{ background: '#ef4444', color: '#fff', border: 'none', padding: '4px 10px', borderRadius: '4px', cursor: 'pointer', fontSize: '12px', fontWeight: 'bold' }}
+                        style={{ background: '#ef4444', color: '#fff', border: 'none', padding: '6px 10px', borderRadius: '0.5rem', cursor: 'pointer', fontSize: '12px', fontWeight: 'bold' }}
                       >
                         🗑️ Remove
                       </button>
+                      <label
+                        title="Change class card color"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          fontSize: '12px',
+                          fontWeight: '700',
+                          color: '#374151',
+                          background: '#FFFFFF',
+                          border: '1px solid #D1D5DB',
+                          borderRadius: '0.5rem',
+                          padding: '5px 10px',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        🎨 Color
+                        <input
+                          type="color"
+                          value={cardColor}
+                          onChange={async (e) => {
+                            const newHex = e.target.value;
+                            const next = await persistCourseColor(course.code, newHex);
+                            setCourseColors(next);
+                            setCourses((prev) =>
+                              prev.map((item) =>
+                                item.code.trim() === course.code.trim()
+                                  ? { ...item, color: newHex }
+                                  : item
+                              )
+                            );
+                          }}
+                          style={{ width: '20px', height: '20px', border: 'none', padding: 0, background: 'transparent', cursor: 'pointer' }}
+                        />
+                      </label>
                     </div>
                   </>
                 )}

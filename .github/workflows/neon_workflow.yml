@@ -38,7 +38,7 @@ jobs:
 
       - name: Get branch expiration date as an env variable (2 weeks from now)
         id: get_expiration_date
-        run: echo "EXPIRES_AT=$(date -u --date '+14 days' +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_ENV"
+        run: echo "expires_at=$(date -u --date '+14 days' +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
 
       - name: Create Neon Branch
         id: create_neon_branch
@@ -47,7 +47,7 @@ jobs:
           project_id: ${{ vars.NEON_PROJECT_ID }}
           branch_name: preview/pr-${{ github.event.number }}-${{ needs.setup.outputs.branch }}
           api_key: ${{ secrets.NEON_API_KEY }}
-          expires_at: ${{ env.EXPIRES_AT }}
+          expires_at: ${{ steps.get_expiration_date.outputs.expires_at }}
 
       - name: Run Database Migrations
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f src/backend/schema.sql
