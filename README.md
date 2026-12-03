@@ -1,6 +1,6 @@
-# CSULB Campus Resource Finder (Phase 1 & Phase 2)
+# CSULB Campus Resource Finder (Phase 1 & some of Phase 2)
 
-A campus web application and PWA for California State University, Long Beach (CSULB) students featuring interactive campus and indoor navigation, live bus tracking, class schedule parsing (`.ics` and image OCR), authentication with MFA/SSO, marketplace listings, seller chat, study groups, live events, a basic needs directory, and a rewards/gamification engine[cite: 1].
+A campus web application and PWA for California State University, Long Beach (CSULB) students featuring interactive campus and indoor navigation, live bus tracking, class schedule parsing (`.ics` and image OCR), authentication with MFA/SSO, marketplace listings, seller chat, study groups, live events, a basic needs directory, and a rewards/gamification engine.
 
 ---
 
@@ -10,7 +10,7 @@ A campus web application and PWA for California State University, Long Beach (CS
 * **Backend**: Node.js, TypeScript (`src/server.ts`), Python services (`icsParser.py`, `imageParser.py`, `scheduleCrud.py`, `db_demo.py`)
 * **Database & ORM**: PostgreSQL (NeonDB), Prisma (`prisma/schema.prisma`, `prisma.config.ts`), raw SQL (`src/backend/schema.sql`), database utilities (`src/backend/db.ts`, `src/utils/db.ts`, `test-db.ts`)
 * **CI/CD**: GitHub Actions (`.github/workflows/neon_workflow.yml`, `.github/workflows/phase2-ci.yml`)
-* **OCR Asset**: Tesseract English traineddata (`eng.traineddata`) for image-based schedule parsing[cite: 1]
+* **OCR Asset**: Tesseract English traineddata (`eng.traineddata`) for image-based schedule parsing.
 
 ---
 
@@ -48,7 +48,7 @@ Phase1-main/
 
 * **Node.js & npm** (for TypeScript/React frontend, Express/Node backend, Prisma, and Jest)
 * **Python 3** (for `icsParser.py`, `imageParser.py`, `scheduleCrud.py`, and `db_demo.py`, plus OCR dependencies if running image parsing locally)
-* **PostgreSQL** (local instance or hosted database such as NeonDB)[cite: 1]
+* **PostgreSQL** (local instance or hosted database such as NeonDB)
 
 ---
 
@@ -56,7 +56,7 @@ Phase1-main/
 
 1. **Extract and enter the project directory**
    ```bash
-   unzip Phase1and2.zip
+   unzip Phase1-main.zip
    cd Phase1-main
    ```
 
@@ -66,20 +66,20 @@ Phase1-main/
    ```
 
 3. **Set up Python environment (for schedule parsing & DB scripts)**
-   Create and activate a virtual environment, then install the required Python packages for `.ics` parsing, image OCR (`eng.traineddata`), schedule CRUD, and database scripts[cite: 1].
+   Create and activate a virtual environment, then install the required Python packages for `.ics` parsing, image OCR (`eng.traineddata`), schedule CRUD, and database scripts.
 
 4. **Configure environment variables**
-   Create a `.env` file in `Phase1-main/` using the template below and follow the instructions on how to obtain each value[cite: 1].
+   Create a `.env` file in `Phase1-main/` using the template below and follow the instructions on how to obtain each value.
 
 5. **Initialize the database**
-   * Apply Prisma schema or SQL definitions (`prisma/schema.prisma` and `src/backend/schema.sql`) to your PostgreSQL database[cite: 1].
-   * Run `test-db.ts` or `db_demo.py` to verify database connectivity[cite: 1].
+   * Apply Prisma schema or SQL definitions (`prisma/schema.prisma` and `src/backend/schema.sql`) to your PostgreSQL database.
+   * Run `test-db.ts` or `db_demo.py` to verify database connectivity.
 
 ---
 
 ## `.env` Template & How to Get Each Value
 
-Create a `.env` file in the root of `Phase1-main/`[cite: 1]:
+Create a `.env` file in the root of `Phase1-main/`:
 
 ```env
 DATABASE_URL=postgresql://neondb_owner:npg_WCJAVgXD2Z3j@ep-silent-field-b5tmfrcp-pooler.c-7.us-east-2.aws.neon.tech/neondb?sslmode=require
@@ -108,22 +108,22 @@ VITE_GOOGLE_MAPS_API_KEY=
 
 * **`JWT_SECRET_KEY` and `JWT_SECRET`**
   * Generate strong, random signing secrets (for example, `openssl rand -hex 32` or `openssl rand -base64 48`).
-  * Check `src/config/security.ts`, `src/auth/authService.ts`, and `src/backend/authRouter.ts` to confirm whether your code reads `JWT_SECRET_KEY`, `JWT_SECRET`, or both—you can set each to its own strong random value or match what your auth modules expect[cite: 1].
+  * Check `src/config/security.ts`, `src/auth/authService.ts`, and `src/backend/authRouter.ts` to confirm whether your code reads `JWT_SECRET_KEY`, `JWT_SECRET`, or both—you can set each to its own strong random value or match what your auth modules expect.
 
 * **`EMAIL_USER` and `EMAIL_PASS`**
-  * Set `EMAIL_USER` to the sender email address configured in `src/utils/emailService.ts` (such as a Gmail address if using Gmail SMTP)[cite: 1].
+  * Set `EMAIL_USER` to the sender email address configured in `src/utils/emailService.ts` (such as a Gmail address if using Gmail SMTP).
   * If using an email provider that requires an **App Password** (such as Gmail with 2-Step Verification enabled), generate an App Password in your account security settings and paste it into `EMAIL_PASS` rather than using your regular login password.
 
 * **`VITE_GOOGLE_MAPS_API_KEY`**
   * Go to the [Google Cloud Console](https://console.cloud.google.com/), create or select a project, and enable billing.
-  * Under **APIs & Services → Enabled APIs & Services**, enable the Google Maps APIs used by `CampusMap.tsx` and `IndoorNavigator.tsx` (such as **Maps JavaScript API**)[cite: 1].
+  * Under **APIs & Services → Enabled APIs & Services**, enable the Google Maps APIs used by `CampusMap.tsx` and `IndoorNavigator.tsx` (such as **Maps JavaScript API**).
   * Go to **APIs & Services → Credentials → Create Credentials → API key**, copy the key into `VITE_GOOGLE_MAPS_API_KEY`, and restrict the key (by HTTP referrers for frontend/Vite usage and by allowed APIs) in Google Cloud.
 
 ---
 
 ## Running the Application
 
-Run the backend and frontend in separate terminals[cite: 1]:
+Run the backend and frontend in separate terminals:
 
 * **Backend**:
   ```bash
@@ -132,14 +132,14 @@ Run the backend and frontend in separate terminals[cite: 1]:
 * **Frontend** (exposed on your network so the app can be run on any device):
   ```bash
   npx vite --host
-  ```[cite: 1]
+  ```
 
 ---
 
 ## Running Tests & CI
 
-* **Jest Test Suites**: Run unit/integration tests located in `src/__tests__/phase1-features.test.ts` and `tests/phase2.test.ts` using Jest (`jest.config.ts`, `tests/jest.config.js`, `tests/jest.config.cjs`)[cite: 1].
-* **GitHub Actions Workflows**: Check `.github/workflows/neon_workflow.yml` and `.github/workflows/phase2-ci.yml` to see the automated build, database, and test steps configured for the repository[cite: 1].
+* **Jest Test Suites**: Run unit/integration tests located in `src/__tests__/phase1-features.test.ts` and `tests/phase2.test.ts` using Jest (`jest.config.ts`, `tests/jest.config.js`, `tests/jest.config.cjs`).
+* **GitHub Actions Workflows**: Check `.github/workflows/neon_workflow.yml` and `.github/workflows/phase2-ci.yml` to see the automated build, database, and test steps configured for the repository.
 
 ---
 
