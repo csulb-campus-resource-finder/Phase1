@@ -6,59 +6,56 @@ A campus web application and PWA for California State University, Long Beach (CS
 
 ## Tech Stack & Architecture Overview
 
-* **Frontend**: React, TypeScript, Vite, Service Worker (`public/sw.js`), Jest (`jest.config.ts`, `tests/jest.config.js`, `tests/jest.config.cjs`)
-* **Backend**: Node.js, TypeScript (`src/server.ts`), Python services (`icsParser.py`, `imageParser.py`, `scheduleCrud.py`, `db_demo.py`)
-* **Database & ORM**: PostgreSQL (NeonDB), Prisma (`prisma/schema.prisma`, `prisma.config.ts`), raw SQL (`src/backend/schema.sql`), database utilities (`src/backend/db.ts`, `src/utils/db.ts`, `test-db.ts`)
-* **CI/CD**: GitHub Actions (`.github/workflows/neon_workflow.yml`, `.github/workflows/phase2-ci.yml`)
-* **OCR Asset**: Tesseract English traineddata (`eng.traineddata`) for image-based schedule parsing.
+* **Frontend**: React, TypeScript, Vite, PWA Service Worker, Jest
+* **Backend**: Node.js, TypeScript, Python scripts/services (including database demo and schedule/OCR utilities)
+* **Database & ORM**: PostgreSQL (NeonDB), Prisma (`prisma/`, `prisma.config.ts`), raw SQL & DB test helpers (`test-db.ts`, `db_demo.py`)
+* **CI/CD**: GitHub Actions (`.github/workflows`)
+* **OCR Asset**: Tesseract English traineddata (`eng.traineddata`) for image-based schedule parsing
 
 ---
 
 ## Project Structure
 
 ```text
-Phase1-main/
-├── .github/workflows/       # CI/CD workflows (neon_workflow.yml, phase2-ci.yml)
-├── prisma/                  # Prisma schema (schema.prisma)
-├── public/                  # PWA service worker (sw.js)
+.
+├── .github/workflows/
+├── prisma/
+├── public/
 ├── src/
-│   ├── auth/                # Auth, MFA, middleware, SSO, schedule routing
-│   ├── backend/             # Express auth/schedule routes, DB helpers, schema.sql, Python parsers/CRUD
-│   ├── config/              # Security configuration
-│   ├── controllers/         # Study group controllers
-│   ├── events/              # Events & live events services
-│   ├── frontend/            # React views (App.tsx, CampusMap.tsx, IndoorNavigator.tsx, ScheduleViewer.tsx, Auth/MFA, etc.)
-│   ├── gamification/        # Rewards engine
-│   ├── marketplace/         # Marketplace service
-│   ├── routes/              # API routes (busTrackRouter.ts, studyGroup.routes.ts, marketplaceAuthRoutes.ts, index.ts)
-│   ├── services/            # Chat service
-│   ├── types/               # TypeScript type definitions
-│   ├── utils/               # DB, email, and marketplace auth helpers
-│   └── server.ts            # Main backend server entry point
-├── src/__tests__/           # Phase 1 Jest test suite
-├── tests/                   # Phase 2 Jest test suite & configs
-├── db_demo.py               # Python database demo script
-├── package.json             # Node dependencies and npm scripts
-└── tsconfig.json            # TypeScript configuration
-```[cite: 1]
+├── tests/
+├── .dockerignore
+├── .gitignore
+├── Dockerfile
+├── README.md
+├── db_demo.py
+├── docker-compose.yml
+├── eng.traineddata
+├── index.html
+├── jest.config.ts
+├── neon-migration-test.txt
+├── neon-test.txt
+├── package-lock.json
+├── package.json
+├── prisma.config.ts
+├── test-db.ts
+├── tsconfig.json
+└── vite.config.ts
+```
 
 ---
 
 ## Prerequisites
 
 * **Node.js & npm** (for TypeScript/React frontend, Express/Node backend, Prisma, and Jest)
-* **Python 3** (for `icsParser.py`, `imageParser.py`, `scheduleCrud.py`, and `db_demo.py`, plus OCR dependencies if running image parsing locally)
+* **Python 3** (for `db_demo.py` and Python schedule/OCR utilities, plus OCR dependencies if running image parsing locally)
 * **PostgreSQL** (local instance or hosted database such as NeonDB)
 
 ---
 
 ## Setup & Installation
 
-1. **Extract and enter the project directory**
-   ```bash
-   unzip Phase1-main.zip
-   cd Phase1-main
-   ```
+1. **Clone or open the repository**
+   Navigate to the project root directory containing `package.json`, `vite.config.ts`, and `prisma.config.ts`.
 
 2. **Install Node.js dependencies**
    ```bash
@@ -66,20 +63,20 @@ Phase1-main/
    ```
 
 3. **Set up Python environment (for schedule parsing & DB scripts)**
-   Create and activate a virtual environment, then install the required Python packages for `.ics` parsing, image OCR (`eng.traineddata`), schedule CRUD, and database scripts.
+   Create and activate a virtual environment, then install the required Python packages used by `db_demo.py` and the schedule/OCR modules (which reference `eng.traineddata`).
 
 4. **Configure environment variables**
-   Create a `.env` file in `Phase1-main/` using the template below and follow the instructions on how to obtain each value.
+   Create a `.env` file in the project root using the template below and follow the instructions on how to obtain each value.
 
 5. **Initialize the database**
-   * Apply Prisma schema or SQL definitions (`prisma/schema.prisma` and `src/backend/schema.sql`) to your PostgreSQL database.
+   * Push/apply the schema from `prisma/` and `prisma.config.ts` to your PostgreSQL database.
    * Run `test-db.ts` or `db_demo.py` to verify database connectivity.
 
 ---
 
 ## `.env` Template & How to Get Each Value
 
-Create a `.env` file in the root of `Phase1-main/`:
+Create a `.env` file in the root of the repository:
 
 ```env
 DATABASE_URL=postgresql://neondb_owner:npg_WCJAVgXD2Z3j@ep-silent-field-b5tmfrcp-pooler.c-7.us-east-2.aws.neon.tech/neondb?sslmode=require
@@ -96,7 +93,7 @@ VITE_GOOGLE_MAPS_API_KEY=
 
 * **`DATABASE_URL`**
   * In the [Neon Console](https://console.neon.tech/), open your project and database (`neondb`), then go to **Dashboard / Connection Details** and copy the pooled PostgreSQL connection string (`?sslmode=require`).
-  * Keep your real password private and never commit `.env` to Git; if a connection string was ever shared publicly or in chat, reset the role password in Neon and update `DATABASE_URL`.
+  * Keep your real password private and never commit `.env` to Git (make sure `.env` is listed in `.gitignore`); if a connection string was ever shared publicly or in chat, reset the role password in Neon and update `DATABASE_URL`.
 
 * **`MFA_ENCRYPTION_KEY`**
   * Generate a strong random encryption key (for example, a 32-byte hex or base64 string) using a cryptographic generator rather than typing a guess or word.
@@ -108,15 +105,15 @@ VITE_GOOGLE_MAPS_API_KEY=
 
 * **`JWT_SECRET_KEY` and `JWT_SECRET`**
   * Generate strong, random signing secrets (for example, `openssl rand -hex 32` or `openssl rand -base64 48`).
-  * Check `src/config/security.ts`, `src/auth/authService.ts`, and `src/backend/authRouter.ts` to confirm whether your code reads `JWT_SECRET_KEY`, `JWT_SECRET`, or both—you can set each to its own strong random value or match what your auth modules expect.
+  * Check your auth and security modules under `src/` to confirm whether your code reads `JWT_SECRET_KEY`, `JWT_SECRET`, or both—you can set each to its own strong random value or match what your auth modules expect.
 
 * **`EMAIL_USER` and `EMAIL_PASS`**
-  * Set `EMAIL_USER` to the sender email address configured in `src/utils/emailService.ts` (such as a Gmail address if using Gmail SMTP).
+  * Set `EMAIL_USER` to the sender email address configured in your email service under `src/` (such as a Gmail address if using Gmail SMTP).
   * If using an email provider that requires an **App Password** (such as Gmail with 2-Step Verification enabled), generate an App Password in your account security settings and paste it into `EMAIL_PASS` rather than using your regular login password.
 
 * **`VITE_GOOGLE_MAPS_API_KEY`**
   * Go to the [Google Cloud Console](https://console.cloud.google.com/), create or select a project, and enable billing.
-  * Under **APIs & Services → Enabled APIs & Services**, enable the Google Maps APIs used by `CampusMap.tsx` and `IndoorNavigator.tsx` (such as **Maps JavaScript API**).
+  * Under **APIs & Services → Enabled APIs & Services**, enable the Google Maps APIs used by your map/navigation views under `src/` (such as **Maps JavaScript API**).
   * Go to **APIs & Services → Credentials → Create Credentials → API key**, copy the key into `VITE_GOOGLE_MAPS_API_KEY`, and restrict the key (by HTTP referrers for frontend/Vite usage and by allowed APIs) in Google Cloud.
 
 ---
@@ -138,12 +135,12 @@ Run the backend and frontend in separate terminals:
 
 ## Running Tests & CI
 
-* **Jest Test Suites**: Run unit/integration tests located in `src/__tests__/phase1-features.test.ts` and `tests/phase2.test.ts` using Jest (`jest.config.ts`, `tests/jest.config.js`, `tests/jest.config.cjs`).
-* **GitHub Actions Workflows**: Check `.github/workflows/neon_workflow.yml` and `.github/workflows/phase2-ci.yml` to see the automated build, database, and test steps configured for the repository.
+* **Jest Test Suites**: Run test suites under `src/` and `tests/` using `jest.config.ts`.
+* **GitHub Actions Workflows**: Check `.github/workflows` to see the CI/CD workflows (including Neon PR/schema migration checks) configured for the repository.
 
 ---
 
 ## Notes & Current Status
 
-* The archive (`Phase1and2.zip`) contains code and test files across Phase 1 and Phase 2, including sample/test artifacts (`src/testschedule.ics`, `neon-test.txt`, `neon-migration-test.txt`)[cite: 1].
-* Check `package.json`, `prisma.config.ts`, `src/config/security.ts`, `src/backend/db.ts`, `src/utils/emailService.ts`, and the Python scripts directly if any additional variables or scripts are referenced in your local code[cite: 1].
+* The repository contains Phase 1 and Phase 2 features along with test/verification files such as `neon-test.txt` and `neon-migration-test.txt`.
+* Check `package.json`, `prisma.config.ts`, `tsconfig.json`, `vite.config.ts`, `db_demo.py`, and the files inside `src/` if you need to verify specific npm scripts or environment variables.
