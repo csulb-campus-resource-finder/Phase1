@@ -79,9 +79,8 @@ A campus web application and PWA for California State University, Long Beach (CS
 Create a `.env` file in the root of the repository:
 
 ```env
-DATABASE_URL=postgresql://neondb_owner:npg_WCJAVgXD2Z3j@ep-silent-field-b5tmfrcp-pooler.c-7.us-east-2.aws.neon.tech/neondb?sslmode=require
+DATABASE_URL=postgresql://USER:PASSWORD@HOST:PORT/DATABASE?sslmode=require
 MFA_ENCRYPTION_KEY=
-
 EMAIL_USER=
 EMAIL_PASS=
 JWT_SECRET_KEY=
