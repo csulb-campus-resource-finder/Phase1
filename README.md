@@ -1,6 +1,4 @@
-Here is the updated README with `npx tsx test-db.ts` and the `python db_demo.py` sample output added.
 
-```markdown
 # CSULB Campus Resource Finder (Phase 1 & some of Phase 2)
 
 A campus web application and PWA for California State University, Long Beach (CSULB) students featuring interactive campus and indoor navigation, live bus tracking, class schedule parsing (`.ics` and image OCR), authentication with MFA/SSO, marketplace listings, seller chat, study groups, live events, a basic needs directory, and a rewards/gamification engine.
