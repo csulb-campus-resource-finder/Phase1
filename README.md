@@ -1,4 +1,6 @@
+Here is the updated README with the `npx tsx test-db.ts` sample output included in both the database setup and test/verification sections.
 
+```markdown
 # CSULB Campus Resource Finder (Phase 1 & some of Phase 2)
 
 A campus web application and PWA for California State University, Long Beach (CSULB) students featuring interactive campus and indoor navigation, live bus tracking, class schedule parsing (`.ics` and image OCR), authentication with MFA/SSO, marketplace listings, seller chat, study groups, live events, a basic needs directory, and a rewards/gamification engine.
@@ -71,7 +73,41 @@ Create and activate a virtual environment, then install the required Python pack
 Create a `.env` file in the project root using the template below and follow the instructions on how to obtain each value.
 5. **Initialize the database**
 * Push/apply the schema from `prisma/` and `prisma.config.ts` to your PostgreSQL database.
-* Run `npx tsx test-db.ts` or run `python db_demo.py` inside your Python virtual environment to verify database connectivity:
+* Run `npx tsx test-db.ts` or `python db_demo.py` inside your Python virtual environment to verify database connectivity:
+```text
+(.venv) C:\Users\HoFamily\Phase1>npx tsx test-db.ts
+◇ injected env (7) from .env
+(node:28144) Warning: SECURITY WARNING: The SSL modes 'prefer', 'require', and 'verify-ca' are treated as aliases for 'verify-full'.
+In the next major version (pg-connection-string v3.0.0 and pg v9.0.0), these modes will adopt standard libpq semantics, which have weaker security guarantees.
+
+To prepare for this change:
+- If you want the current behavior, explicitly use 'sslmode=verify-full'
+- If you want libpq compatibility now, use 'uselibpqcompat=true&sslmode=require'
+
+See [https://www.postgresql.org/docs/current/libpq-ssl.html](https://www.postgresql.org/docs/current/libpq-ssl.html) for libpq SSL mode definitions.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Connected to the PostgreSQL database successfully.
+=== Starting Database Test ===
+[SUCCESS] Inserted Record:
+{
+  id: 3,
+  message: 'Test Run at 2026-12-04T02:10:51.961Z',
+  created_at: 2026-12-04T10:10:51.913Z
+}
+
+[SUCCESS] Retrieved Records (SELECT):
+┌─────────┬────┬────────────────────────────────────────┬──────────────────────────┐
+│ (index) │ id │ message                                │ created_at               │
+├─────────┼────┼────────────────────────────────────────┼──────────────────────────┤
+│ 0       │ 3  │ 'Test Run at 2026-12-04T02:10:51.961Z' │ 2026-12-04T10:10:51.913Z │
+│ 1       │ 2  │ 'Test Run at 2026-12-04T02:10:46.694Z' │ 2026-12-04T10:10:46.647Z │
+│ 2       │ 1  │ 'Test Run at 2026-12-04T02:00:39.607Z' │ 2026-12-04T10:00:39.872Z │
+└─────────┴────┴────────────────────────────────────────┴──────────────────────────┘
+=== Database Test Complete ===
+
+```
+
+
 ```text
 (.venv) C:\Users\HoFamily\Phase1>python db_demo.py
 --- Running Neon Database Demo ---
@@ -174,6 +210,40 @@ npx tsx test-db.ts
 ```
 
 
+Expected output:
+```text
+◇ injected env (7) from .env
+(node:28144) Warning: SECURITY WARNING: The SSL modes 'prefer', 'require', and 'verify-ca' are treated as aliases for 'verify-full'.
+In the next major version (pg-connection-string v3.0.0 and pg v9.0.0), these modes will adopt standard libpq semantics, which have weaker security guarantees.
+
+To prepare for this change:
+- If you want the current behavior, explicitly use 'sslmode=verify-full'
+- If you want libpq compatibility now, use 'uselibpqcompat=true&sslmode=require'
+
+See [https://www.postgresql.org/docs/current/libpq-ssl.html](https://www.postgresql.org/docs/current/libpq-ssl.html) for libpq SSL mode definitions.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Connected to the PostgreSQL database successfully.
+=== Starting Database Test ===
+[SUCCESS] Inserted Record:
+{
+  id: 3,
+  message: 'Test Run at 2026-12-04T02:10:51.961Z',
+  created_at: 2026-12-04T10:10:51.913Z
+}
+
+[SUCCESS] Retrieved Records (SELECT):
+┌─────────┬────┬────────────────────────────────────────┬──────────────────────────┐
+│ (index) │ id │ message                                │ created_at               │
+├─────────┼────┼────────────────────────────────────────┼──────────────────────────┤
+│ 0       │ 3  │ 'Test Run at 2026-12-04T02:10:51.961Z' │ 2026-12-04T10:10:51.913Z │
+│ 1       │ 2  │ 'Test Run at 2026-12-04T02:10:46.694Z' │ 2026-12-04T10:10:46.647Z │
+│ 2       │ 1  │ 'Test Run at 2026-12-04T02:00:39.607Z' │ 2026-12-04T10:00:39.872Z │
+└─────────┴────┴────────────────────────────────────────┴──────────────────────────┘
+=== Database Test Complete ===
+
+```
+
+
 * **Python Database Demo (`db_demo.py`)**: Run the Python database demo inside your virtual environment (`.venv`) to insert and retrieve test records:
 ```bash
 python db_demo.py
@@ -205,3 +275,4 @@ Retrieved Records:
 * The repository contains Phase 1 and Phase 2 features along with test/verification files such as `neon-test.txt` and `neon-migration-test.txt`.
 * Check `package.json`, `prisma.config.ts`, `tsconfig.json`, `vite.config.ts`, `db_demo.py`, `test-db.ts`, and the files inside `src/` if you need to verify specific npm scripts or environment variables.
 
+```
