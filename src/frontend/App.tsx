@@ -10,6 +10,8 @@ import { CampusMap } from './CampusMap';
 import { IndoorNavigator } from './IndoorNavigator';
 // Imports the BasicNeedsDirectory component for essential resources and emergency contacts.
 import { BasicNeedsDirectory } from './BasicNeedsDirectory';
+// Imports the ExternalLinks component for official CSULB resource links.
+import { ExternalLinks } from './ExternalLinks';
 // Imports the PersonalDashboard component for tracking perks, saved locations, and settings.
 import { PersonalDashboard } from './PersonalDashboard';
 // Imports the ScheduleViewer component to display student class schedules and active states.
@@ -349,8 +351,8 @@ export default function App() {
   const [currentUserAccount, setCurrentUserAccount] = useState<UserAccount | null>(null);
 
   // Navigation & Form Toggle states
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'schedule' | 'map' | 'indoor' | 'directory' | 'profile' | 'about'>('dashboard');
-  const [showManualForm, setShowManualForm] = useState(false);
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'schedule' | 'map' | 'indoor' | 'directory' | 'marketplace' | 'events' | 'study-groups' | 'rewards' | 'profile' | 'about' | 'resources'>('dashboard');  const [showManualForm, setShowManualForm] = useState(false);
+  
   const [showOcrUploader, setShowOcrUploader] = useState(false);
   const [showIcsUploader, setShowIcsUploader] = useState(false);
   const [scheduleRefreshKey, setScheduleRefreshKey] = useState(0);
@@ -982,12 +984,29 @@ export default function App() {
         >
           🤝 Basic Needs
         </button>
+        <button
+          onClick={() => setActiveTab('resources')}
+          style={{
+            padding: '10px 18px',
+            background: activeTab === 'resources' ? '#FFC72C' : '#FFFFFF',
+            color: activeTab === 'resources' ? '#111827' : '#4B5563',
+            border: '1px solid #D1D5DB',
+            borderRadius: '0.75rem',
+            fontWeight: '800',
+            fontSize: '14px',
+            cursor: 'pointer'
+          }}
+        >
+          🔗 Official Resources
+        </button>
         <button 
           onClick={() => setActiveTab('profile')}
           style={{ padding: '10px 18px', background: activeTab === 'profile' ? '#FFC72C' : '#FFFFFF', color: activeTab === 'profile' ? '#111827' : '#4B5563', border: '1px solid #D1D5DB', borderRadius: '0.75rem', fontWeight: '800', fontSize: '14px', cursor: 'pointer' }}
         >
           👤 Profile
         </button>
+      
+
         <button 
           onClick={() => setActiveTab('about')}
           style={{ padding: '10px 18px', background: activeTab === 'about' ? '#FFC72C' : '#FFFFFF', color: activeTab === 'about' ? '#111827' : '#4B5563', border: '1px solid #D1D5DB', borderRadius: '0.75rem', fontWeight: '800', fontSize: '14px', cursor: 'pointer' }}
@@ -1003,6 +1022,7 @@ export default function App() {
         {activeTab === 'map' && <CampusMap />}
         {activeTab === 'indoor' && <IndoorNavigator />}
         {activeTab === 'directory' && <BasicNeedsDirectory />}
+        {activeTab === 'resources' && <ExternalLinks />}
         {activeTab === 'profile' && <ProfilePage onUpdate={(updated) => {
           setUser((prev: any) => {
             const updatedUser = { ...prev, name: updated.name };
